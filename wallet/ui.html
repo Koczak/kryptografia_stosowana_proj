@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blockchain / Wallet Console</title>
+    <style>
+        :root {
+            --bg: #fafafa;
+            --surface: #ffffff;
+            --surface-alt: #f4f4f5;
+            --border: #d4d4d8;
+            --border-strong: #a1a1aa;
+            --text: #18181b;
+            --muted: #71717a;
+            --ok: #15803d;
+            --ok-bg: #f0fdf4;
+            --err: #b91c1c;
+            --err-bg: #fef2f2;
+            --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: var(--sans);
+            background: var(--bg);
+            color: var(--text);
+            font-size: 13px;
+            line-height: 1.45;
+            padding: 20px;
+            max-width: 1120px;
+            margin: 0 auto;
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+        .brand {
+            font-family: var(--mono);
+            font-size: 14px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+        nav { display: flex; gap: 16px; }
+        .tab-btn {
+            background: none;
+            border: none;
+            border-bottom: 2px solid transparent;
+            padding: 4px 2px;
+            font-family: var(--mono);
+            font-size: 12px;
+            color: var(--muted);
+            cursor: pointer;
+        }
+        .tab-btn:hover { color: var(--text); }
+        .tab-btn.active {
+            color: var(--text);
+            font-weight: 700;
+            border-bottom-color: var(--text);
+        }
+        .section { display: none; }
+        .section.active { display: block; }
+
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            margin-bottom: 16px;
+        }
+        .panel-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 12px;
+            background: var(--surface-alt);
+            border-bottom: 1px solid var(--border);
+            font-family: var(--mono);
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .panel-body { padding: 12px; }
+
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+            gap: 16px;
+            margin-bottom: 16px;
+        }
+        .grid-2 .panel { margin-bottom: 0; }
+
+        .row-form {
+            display: flex;
+            gap: 8px;
+            align-items: flex-end;
+            flex-wrap: wrap;
+        }
+        .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 110px; }
+        label {
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--muted);
+            text-transform: uppercase;
+        }
+        input, textarea {
+            font-family: var(--mono);
+            font-size: 12px;
+            padding: 6px 8px;
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--text);
+            border-radius: 2px;
+            width: 100%;
+        }
+        input:focus, textarea:focus {
+            outline: none;
+            border-color: var(--text);
+        }
+
+        button {
+            font-family: var(--mono);
+            font-size: 12px;
+            padding: 6px 12px;
+            border-radius: 2px;
+            cursor: pointer;
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--text);
+            white-space: nowrap;
+        }
+        button:hover { border-color: var(--border-strong); background: var(--surface-alt); }
+        button.primary {
+            background: var(--text);
+            color: var(--surface);
+            border-color: var(--text);
+        }
+        button.primary:hover { background: #27272a; }
+        button.danger {
+            color: var(--err);
+            border-color: #fecaca;
+            background: var(--err-bg);
+            padding: 3px 8px;
+            font-size: 11px;
+        }
+        button.sm { padding: 3px 8px; font-size: 11px; }
+
+        .tag {
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .tag.ok { color: var(--ok); }
+        .tag.err { color: var(--err); }
+        .tag.muted { color: var(--muted); }
+
+        .nodes-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 10px;
+            margin-top: 12px;
+        }
+        .node-item {
+            border: 1px solid var(--border);
+            padding: 10px;
+            background: var(--surface);
+        }
+        .node-item.selected {
+            border-color: var(--text);
+            box-shadow: inset 3px 0 0 var(--text);
+        }
+        .node-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+            font-family: var(--mono);
+            font-size: 12px;
+        }
+        .node-actions { display: flex; gap: 6px; align-items: center; }
+        .logs {
+            margin-top: 8px;
+            padding: 8px;
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            font-family: var(--mono);
+            font-size: 11px;
+            color: #3f3f46;
+            height: 100px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+        }
+
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th, td {
+            text-align: left;
+            padding: 6px 8px;
+            border-bottom: 1px solid var(--border);
+            vertical-align: top;
+        }
+        th {
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--muted);
+            font-weight: 600;
+            width: 160px;
+        }
+        td.mono { font-family: var(--mono); word-break: break-all; }
+
+        .block-row {
+            border: 1px solid var(--border);
+            margin-bottom: 8px;
+            background: var(--surface);
+        }
+        .block-row:last-child { margin-bottom: 0; }
+        .block-head {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 10px;
+            background: var(--surface-alt);
+            border-bottom: 1px solid var(--border);
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 700;
+        }
+        pre {
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            padding: 10px;
+            font-family: var(--mono);
+            font-size: 11px;
+            overflow-x: auto;
+        }
+        .msg {
+            margin-top: 8px;
+            padding: 6px 10px;
+            font-family: var(--mono);
+            font-size: 12px;
+            border: 1px solid;
+        }
+        .msg.ok { background: var(--ok-bg); border-color: #bbf7d0; color: var(--ok); }
+        .msg.err { background: var(--err-bg); border-color: #fecaca; color: var(--err); }
+
+        .test-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--border);
+            gap: 12px;
+        }
+        .test-row:last-child { border-bottom: none; }
+        .test-title { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+        .test-desc { font-size: 11px; color: var(--muted); }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="brand">KRYPTOWALUTA // P2P &amp; WALLET</div>
+    <nav>
+        <button class="tab-btn active" onclick="switchTab('network', this)">[1] P2P &amp; Blockchain</button>
+        <button class="tab-btn" onclick="switchTab('wallet', this)">[2] Portfel &amp; Ed25519</button>
+        <button class="tab-btn" onclick="switchTab('tests', this)">[3] Testy (1-8)</button>
+    </nav>
+</header>
+
+<!-- TAB 1: P2P & BLOCKCHAIN -->
+<section id="tab-network" class="section active">
+    <div class="panel">
+        <div class="panel-head">
+            <span>NODE PROCESS MANAGER</span>
+            <button class="sm" onclick="quickStartDemo()">Quick Start: 3 Węzły (Gossip)</button>
+        </div>
+        <div class="panel-body">
+            <div class="row-form">
+                <div class="field">
+                    <label>P2P Port</label>
+                    <input type="number" id="new-p2p-port" value="6001">
+                </div>
+                <div class="field">
+                    <label>RPC Port</label>
+                    <input type="number" id="new-rpc-port" value="3001">
+                </div>
+                <div class="field">
+                    <label>Bootstrap Peer (P2P Port)</label>
+                    <input type="text" id="new-peer-port" placeholder="opcjonalnie, np. 6001">
+                </div>
+                <button class="primary" onclick="startNode()">+ Start Node</button>
+            </div>
+            <div id="node-spawn-msg"></div>
+            <div id="managed-nodes-container" class="nodes-grid"></div>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <div class="panel">
+            <div class="panel-head">
+                <span>NODE RPC STATUS (:<span id="active-port-label">3001</span>)</span>
+                <span id="node-online-badge" class="tag muted">[OFFLINE]</span>
+            </div>
+            <div class="panel-body" id="node-status-content">
+                <span class="tag muted">Brak aktywnego połączenia.</span>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <span>SINGLE MINER (:<span id="mine-port-label">3001</span>)</span>
+                <span class="tag muted">POST /mine</span>
+            </div>
+            <div class="panel-body">
+                <div class="field">
+                    <label>Block Payload (Data)</label>
+                    <input type="text" id="mine-data" value="Block payload data">
+                </div>
+                <div style="margin-top: 10px;">
+                    <button class="primary" onclick="mineBlock()">Mine Block</button>
+                </div>
+                <div id="mine-result"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <span>BLOCKCHAIN LEDGER (:<span id="chain-port-label">3001</span>)</span>
+            <span id="chain-length-badge" class="tag muted">0 blocks</span>
+        </div>
+        <div class="panel-body" id="blockchain-list"></div>
+    </div>
+</section>
+
+<!-- TAB 2: PORTFEL & PODPISY -->
+<section id="tab-wallet" class="section">
+    <div class="grid-2">
+        <div class="panel">
+            <div class="panel-head">
+                <span>KEYSTORE (AES-256-GCM + PBKDF2)</span>
+                <span class="tag muted">100k iter</span>
+            </div>
+            <div class="panel-body">
+                <div class="field">
+                    <label>Keystore File</label>
+                    <input type="text" id="wallet-file" value="wallet.json">
+                </div>
+                <div class="field" style="margin-top: 8px;">
+                    <label>Password</label>
+                    <input type="password" id="wallet-password" value="Password123!">
+                </div>
+                <div style="margin-top: 10px;">
+                    <button class="primary" onclick="unlockWallet()">Create / Unlock</button>
+                </div>
+                <div id="wallet-unlock-msg"></div>
+                <table id="wallet-info" style="display: none; margin-top: 10px;">
+                    <tr><th>Address (Base58)</th><td class="mono" id="w-address"></td></tr>
+                    <tr><th>Public Key (Hex)</th><td class="mono" id="w-pubkey"></td></tr>
+                </table>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <span>KEYSTORE FILE CONTENT (JSON)</span>
+                <span class="tag muted">disk</span>
+            </div>
+            <div class="panel-body">
+                <pre id="keystore-json">Brak załadowanego pliku.</pre>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <span>DIGITAL SIGNATURE (Ed25519)</span>
+            <span class="tag muted">sign / verify</span>
+        </div>
+        <div class="panel-body">
+            <div class="grid-2" style="margin-bottom: 0;">
+                <div>
+                    <div class="field">
+                        <label>Message Payload</label>
+                        <input type="text" id="sign-msg" value="Przelej 10 monet do Boba">
+                    </div>
+                    <div style="margin-top: 10px;">
+                        <button class="primary" onclick="signMessage()">Sign Message</button>
+                    </div>
+                    <div class="field" style="margin-top: 10px;">
+                        <label>Signature (64B Hex)</label>
+                        <textarea id="sign-output" rows="3" readonly placeholder="-"></textarea>
+                    </div>
+                </div>
+                <div>
+                    <div class="field">
+                        <label>Verification (Ed25519.verify)</label>
+                        <div style="font-size: 12px; color: var(--muted); padding: 4px 0;">
+                            Zmień treść wiadomości powyżej po podpisaniu, aby przetestować wykrycie modyfikacji.
+                        </div>
+                    </div>
+                    <div style="margin-top: 6px;">
+                        <button onclick="verifyMessage()">Verify Signature</button>
+                    </div>
+                    <div id="verify-result"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- TAB 3: TESTY -->
+<section id="tab-tests" class="section">
+    <div class="panel">
+        <div class="panel-head">
+            <span>SYSTEM SELF-TESTS (MILESTONE 1 &amp; 2)</span>
+            <button class="primary sm" onclick="runTests()">Run All Tests</button>
+        </div>
+        <div class="panel-body" id="tests-list" style="padding: 0;">
+            <div style="padding: 12px; color: var(--muted); font-family: var(--mono); font-size: 12px;">
+                Kliknij "Run All Tests", aby zweryfikować moduły kryptografii i blockchaina.
+            </div>
+        </div>
+    </div>
+</section>
+
+<script>
+    let currentPort = 3001;
+
+    function switchTab(tabId, btn) {
+        document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('tab-' + tabId).classList.add('active');
+        btn.classList.add('active');
+    }
+
+    function selectPort(port) {
+        currentPort = port;
+        document.getElementById('active-port-label').textContent = port;
+        document.getElementById('mine-port-label').textContent = port;
+        document.getElementById('chain-port-label').textContent = port;
+        refreshManagedNodes();
+        refreshNode();
+    }
+
+    async function startNode(customP2p, customRpc, customPeer) {
+        const p2p_port = customP2p || parseInt(document.getElementById('new-p2p-port').value);
+        const rpc_port = customRpc || parseInt(document.getElementById('new-rpc-port').value);
+        const peer_port = customPeer !== undefined ? customPeer : document.getElementById('new-peer-port').value.trim();
+        const msgBox = document.getElementById('node-spawn-msg');
+        msgBox.innerHTML = '';
+
+        try {
+            const res = await fetch('/api/nodes/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ p2p_port, rpc_port, peer_port })
+            });
+            const data = await res.json();
+            if (data.error) throw new Error(data.error);
+
+            if (!customP2p) {
+                document.getElementById('new-p2p-port').value = p2p_port + 1;
+                document.getElementById('new-rpc-port').value = rpc_port + 1;
+                if (!document.getElementById('new-peer-port').value) {
+                    document.getElementById('new-peer-port').value = p2p_port;
+                }
+            }
+            selectPort(rpc_port);
+            setTimeout(() => { refreshManagedNodes(); refreshNode(); }, 400);
+        } catch (e) {
+            msgBox.innerHTML = `<div class="msg err">${e.message}</div>`;
+        }
+    }
+
+    async function quickStartDemo() {
+        await startNode(6001, 3001, "");
+        await new Promise(r => setTimeout(r, 300));
+        await startNode(6002, 3002, "6001");
+        await new Promise(r => setTimeout(r, 300));
+        await startNode(6003, 3003, "6002");
+        selectPort(3001);
+        document.getElementById('new-p2p-port').value = 6004;
+        document.getElementById('new-rpc-port').value = 3004;
+        document.getElementById('new-peer-port').value = "6001";
+    }
+
+    async function stopNode(rpcPort) {
+        await fetch('/api/nodes/stop', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rpc_port: rpcPort })
+        });
+        refreshManagedNodes();
+        refreshNode();
+    }
+
+    async function refreshManagedNodes() {
+        const container = document.getElementById('managed-nodes-container');
+        try {
+            const res = await fetch('/api/nodes/list');
+            const data = await res.json();
+            const nodes = data.nodes || [];
+            if (nodes.length === 0) {
+                container.innerHTML = '<div style="color: var(--muted); font-family: var(--mono); font-size: 11px;">Brak uruchomionych procesów.</div>';
+                return;
+            }
+
+            container.innerHTML = nodes.map(n => `
+                <div class="node-item ${n.rpc_port === currentPort ? 'selected' : ''}">
+                    <div class="node-top">
+                        <span><strong>P2P:${n.p2p_port}</strong> / RPC:${n.rpc_port}${n.peer_port ? ' -> :' + n.peer_port : ''}</span>
+                        <span class="tag ${n.running ? 'ok' : 'err'}">${n.running ? '[RUNNING]' : '[STOPPED]'}</span>
+                    </div>
+                    <div class="node-actions">
+                        <button class="sm" onclick="selectPort(${n.rpc_port})">${n.rpc_port === currentPort ? 'Selected' : 'Select'}</button>
+                        ${n.running ? `<button class="danger" onclick="stopNode(${n.rpc_port})">Kill</button>` : ''}
+                    </div>
+                    <div class="logs">${(n.logs || []).join('\n') || '...'}</div>
+                </div>
+            `).join('');
+
+            container.querySelectorAll('.logs').forEach(el => { el.scrollTop = el.scrollHeight; });
+        } catch (e) {}
+    }
+
+    async function refreshNode() {
+        const badge = document.getElementById('node-online-badge');
+        const statusBox = document.getElementById('node-status-content');
+        try {
+            const res = await fetch(`/api/node/status?port=${currentPort}`);
+            const data = await res.json();
+            if (data.error) throw new Error(data.error);
+
+            badge.textContent = "[ONLINE]";
+            badge.className = "tag ok";
+            statusBox.innerHTML = `
+                <table>
+                    <tr><th>node_id</th><td class="mono">${data.node_id}</td></tr>
+                    <tr><th>p2p_url</th><td class="mono">${data.p2p_url}</td></tr>
+                    <tr><th>connected_peers</th><td class="mono">${data.connected_peers_count} (${(data.connected_peers || []).join(', ') || 'none'})</td></tr>
+                    <tr><th>known_peers</th><td class="mono">${(data.all_known_peers || []).join(', ')}</td></tr>
+                    <tr><th>chain_height</th><td class="mono">${data.blockchain_height}</td></tr>
+                </table>
+            `;
+            loadBlocks();
+        } catch (err) {
+            badge.textContent = "[OFFLINE]";
+            badge.className = "tag err";
+            statusBox.innerHTML = `<span class="tag muted">Węzeł :${currentPort} nie odpowiada.</span>`;
+            document.getElementById('blockchain-list').innerHTML = '<span class="tag muted">Brak danych.</span>';
+            document.getElementById('chain-length-badge').textContent = '0 blocks';
+        }
+    }
+
+    async function loadBlocks() {
+        const list = document.getElementById('blockchain-list');
+        const badge = document.getElementById('chain-length-badge');
+        try {
+            const res = await fetch(`/api/node/blocks?port=${currentPort}`);
+            const data = await res.json();
+            const chain = data.chain || [];
+            badge.textContent = `${chain.length} blocks`;
+
+            list.innerHTML = chain.slice().reverse().map(b => `
+                <div class="block-row">
+                    <div class="block-head">
+                        <span>BLOCK #${b.index}${b.index === 0 ? ' [GENESIS]' : ''}</span>
+                        <span>${new Date(b.timestamp * 1000).toLocaleTimeString()} | nonce=${b.nonce}</span>
+                    </div>
+                    <table>
+                        <tr><th>data</th><td class="mono">${b.data}</td></tr>
+                        <tr><th>previous_hash</th><td class="mono" style="color: var(--muted);">${b.previous_hash}</td></tr>
+                        <tr><th>hash (SHA-256)</th><td class="mono" style="font-weight: 600;">${b.hash}</td></tr>
+                    </table>
+                </div>
+            `).join('');
+        } catch (e) {}
+    }
+
+    async function mineBlock() {
+        const payload = document.getElementById('mine-data').value;
+        const msgBox = document.getElementById('mine-result');
+        msgBox.innerHTML = '';
+        try {
+            const res = await fetch(`/api/node/mine?port=${currentPort}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ data: payload })
+            });
+            const data = await res.json();
+            if (data.error) throw new Error(data.error);
+            msgBox.innerHTML = `<div class="msg ok">MINED #${data.block.index} (${data.block.hash.slice(0, 16)}...)</div>`;
+            refreshManagedNodes();
+            refreshNode();
+        } catch (e) {
+            msgBox.innerHTML = `<div class="msg err">ERR: ${e.message}</div>`;
+        }
+    }
+
+    async function unlockWallet() {
+        const filepath = document.getElementById('wallet-file').value;
+        const password = document.getElementById('wallet-password').value;
+        const msgBox = document.getElementById('wallet-unlock-msg');
+        try {
+            const res = await fetch('/api/wallet/unlock', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filepath, password })
+            });
+            const data = await res.json();
+            if (data.error) throw new Error(data.error);
+
+            msgBox.innerHTML = `<div class="msg ok">${data.created ? 'CREATED NEW WALLET' : 'UNLOCKED (GCM AUTH TAG OK)'}</div>`;
+            document.getElementById('wallet-info').style.display = 'table';
+            document.getElementById('w-address').textContent = data.address;
+            document.getElementById('w-pubkey').textContent = data.public_key;
+            document.getElementById('keystore-json').textContent = JSON.stringify(data.keystore, null, 2);
+        } catch (e) {
+            msgBox.innerHTML = `<div class="msg err">${e.message}</div>`;
+            document.getElementById('wallet-info').style.display = 'none';
+        }
+    }
+
+    async function signMessage() {
+        const filepath = document.getElementById('wallet-file').value;
+        const password = document.getElementById('wallet-password').value;
+        const message = document.getElementById('sign-msg').value;
+        const out = document.getElementById('sign-output');
+        document.getElementById('verify-result').innerHTML = '';
+        try {
+            const res = await fetch('/api/wallet/sign', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filepath, password, message })
+            });
+            const data = await res.json();
+            if (data.error) throw new Error(data.error);
+            out.value = data.signature_hex;
+            document.getElementById('w-pubkey').textContent = data.public_key_hex;
+        } catch (e) {
+            alert(e.message);
+        }
+    }
+
+    async function verifyMessage() {
+        const message = document.getElementById('sign-msg').value;
+        const signature_hex = document.getElementById('sign-output').value;
+        const public_key_hex = document.getElementById('w-pubkey').textContent;
+        const resBox = document.getElementById('verify-result');
+
+        if (!signature_hex || !public_key_hex) {
+            resBox.innerHTML = `<div class="msg err">Najpierw odblokuj portfel i podpisz wiadomość.</div>`;
+            return;
+        }
+
+        const res = await fetch('/api/wallet/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message, signature_hex, public_key_hex })
+        });
+        const data = await res.json();
+        resBox.innerHTML = data.valid
+            ? `<div class="msg ok">VALID SIGNATURE (True)</div>`
+            : `<div class="msg err">INVALID SIGNATURE (False)</div>`;
+    }
+
+    async function runTests() {
+        const list = document.getElementById('tests-list');
+        list.innerHTML = '<div style="padding: 12px; font-family: var(--mono); font-size: 12px;">Running...</div>';
+        const res = await fetch('/api/tests');
+        const data = await res.json();
+        list.innerHTML = data.tests.map(t => {
+            const traceHtml = (t.trace || [])
+                .map(line => `<div>${String(line).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`)
+                .join('');
+            return `
+                <div class="test-row" style="display: block;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <div class="test-title">${t.name}</div>
+                        <span class="tag ${t.passed ? 'ok' : 'err'}">${t.passed ? '[PASS]' : '[FAIL]'}</span>
+                    </div>
+                    <pre style="margin: 0; padding: 8px 10px; font-size: 11px; line-height: 1.5;">${traceHtml}</pre>
+                </div>
+            `;
+        }).join('');
+    }
+
+    refreshManagedNodes();
+    refreshNode();
+    setInterval(() => {
+        if (document.getElementById('tab-network').classList.contains('active')) {
+            refreshManagedNodes();
+            refreshNode();
+        }
+    }, 2000);
+</script>
+
+</body>
+</html>
