@@ -13,17 +13,19 @@ import subprocess
 import threading
 import urllib.request
 import urllib.parse
+import urllib.error
 from collections import deque
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, Tuple
 
 from crypto import CryptoIdentity
 from keystore import SecureWallet
 
-# Import Blockchain module for running full system self-tests
+# Import Node core modules for running full system self-tests and transaction serialization
 NODE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "node"))
 sys.path.insert(0, NODE_DIR)
 from blockchain import Blockchain, Block
+from transaction import Transaction
 
 
 UI_FILE = os.path.join(os.path.dirname(__file__), "ui.html")
@@ -51,7 +53,9 @@ def _log_reader(rpc_port: int, pipe: Any) -> None:
             pass
 
 
-def start_node_process(p2p_port: int, rpc_port: int, peer_port: str = "") -> Dict[str, Any]:
+def start_node_process(
+    p2p_port: int, rpc_port: int, peer_port: str = "", lan_mode: bool = False
+) -> Dict[str, Any]:
     """Launch node/main.py as an independent subprocess."""
     with nodes_lock:
         existing = managed_nodes.get(rpc_port)
@@ -65,6 +69,8 @@ def start_node_process(p2p_port: int, rpc_port: int, peer_port: str = "") -> Dic
         cmd = [sys.executable, "-u", NODE_SCRIPT, str(p2p_port), str(rpc_port)]
         if peer_port:
             cmd.append(str(peer_port))
+        if lan_mode:
+            cmd.append("--lan")
 
         proc = subprocess.Popen(
             cmd,
@@ -144,8 +150,48 @@ def cleanup_all_nodes() -> None:
 atexit.register(cleanup_all_nodes)
 
 
+def _proxy_node_request(
+    url: str,
+    method: str = "GET",
+    payload: Optional[Dict[str, Any]] = None,
+    timeout: float = 5.0,
+) -> Tuple[int, Dict[str, Any]]:
+    """Send an HTTP request to a local node RPC endpoint and preserve JSON error payloads."""
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if payload is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as he:
+        raw = he.read().decode("utf-8", errors="replace")
+        try:
+            return he.code, json.loads(raw)
+        except Exception:
+            return he.code, {"error": raw or str(he)}
+    except Exception as e:
+        return 502, {"error": str(e)}
+
+
+def _sign_transfer(
+    identity: CryptoIdentity, recipient: str, amount: float, nonce: int
+) -> Transaction:
+    """Build and sign an Ed25519 transfer transaction using a CryptoIdentity."""
+    tx = Transaction(
+        tx_type=Transaction.TX_TYPE_TRANSFER,
+        sender=identity.address,
+        recipient=recipient,
+        amount=amount,
+        nonce=nonce,
+        timestamp=time.time(),
+        sender_public_key=identity.public_key_hex,
+    )
+    tx.signature = identity.sign(tx.signing_payload()).hex()
+    return tx
+
+
 def run_all_tests() -> List[Dict[str, Any]]:
-    """Run all Milestone 1 & 2 verification tests and return raw execution logs."""
+    """Run Milestone 1, 2, and 3 verification tests and return execution logs."""
     results = []
 
     # Test 1: Identity
@@ -262,83 +308,339 @@ def run_all_tests() -> List[Dict[str, Any]]:
         results.append({"name": "Test 5: Genesis Block", "passed": False, "trace": trace})
         return results
 
-    # Test 6: Mining blocks
+    # Test 6: PoW Mining & Coinbase Reward
     t0 = time.perf_counter()
     trace = []
     try:
-        b1 = bc.generate_next_block("Block #1 Data")
+        alice = id1
+        bob = CryptoIdentity.generate()
+        b1 = bc.mine_block(miner_address=alice.address)
         ok1 = bc.add_block(b1)
-        trace.append(f"call: b1 = bc.generate_next_block('Block #1 Data'); bc.add_block(b1) -> {ok1}")
-        trace.append(f"out:  b1.prev={b1.previous_hash}")
-        trace.append(f"out:  b1.hash={b1.hash}")
-
-        b2 = bc.generate_next_block("Block #2 Data")
-        ok2 = bc.add_block(b2)
-        trace.append(f"call: b2 = bc.generate_next_block('Block #2 Data'); bc.add_block(b2) -> {ok2}")
-        trace.append(f"out:  b2.prev={b2.previous_hash}")
-        trace.append(f"out:  b2.hash={b2.hash}")
-
-        assert ok1 and ok2 and b2.previous_hash == b1.hash and len(bc.chain) == 3 and bc.is_valid_chain(bc.chain)
-        trace.append(f"assert b2.previous_hash == b1.hash and len(bc.chain)==3 -> OK")
+        bal_alice = bc.get_balance(alice.address)
+        nonce_alice = bc.get_nonce(alice.address)
+        trace.append(
+            f"call: b1 = bc.mine_block(miner={alice.address[:12]}...) [difficulty={bc.difficulty}]"
+        )
+        trace.append(f"out:  b1.nonce={b1.nonce} b1.hash={b1.hash}")
+        trace.append(
+            f"out:  b1.data[0] tx_type={b1.data[0]['tx_type']} recipient={b1.data[0]['recipient'][:12]}... amount={b1.data[0]['amount']}"
+        )
+        trace.append(
+            f"out:  bc.add_block(b1) -> {ok1} | Alice balance={bal_alice}, nonce={nonce_alice}"
+        )
+        assert (
+            ok1
+            and b1.hash.startswith("0" * bc.difficulty)
+            and b1.data[0]["tx_type"] == "coinbase"
+            and bal_alice == bc.mining_reward
+            and nonce_alice == 0
+        )
+        trace.append(
+            "assert PoW zeros, coinbase at index 0, balance==50.0, nonce==0 -> OK"
+        )
         ms = (time.perf_counter() - t0) * 1000
-        results.append({"name": f"Test 6: Block Creation & SHA-256 Linking [{ms:.2f} ms]", "passed": True, "trace": trace})
+        results.append(
+            {
+                "name": f"Test 6: Proof-of-Work & Coinbase [{ms:.2f} ms]",
+                "passed": True,
+                "trace": trace,
+            }
+        )
     except Exception as e:
         trace.append(f"FAIL: {type(e).__name__}: {e}")
-        results.append({"name": "Test 6: Block Creation & SHA-256 Linking", "passed": False, "trace": trace})
+        results.append(
+            {"name": "Test 6: Proof-of-Work & Coinbase", "passed": False, "trace": trace}
+        )
 
-    # Test 7: Tamper detection
+    # Test 7: Chain Tamper Detection
     t0 = time.perf_counter()
     trace = []
     try:
-        orig = bc.chain[1].data
-        stored_hash = bc.chain[1].hash
-        bc.chain[1].data = "Hacked data payload"
-        recomputed = Block.calculate_hash(
-            bc.chain[1].index, bc.chain[1].previous_hash, bc.chain[1].timestamp, bc.chain[1].data, bc.chain[1].nonce
-        )
+        orig_amount = bc.chain[1].data[0]["amount"]
+        bc.chain[1].data[0]["amount"] = 999999.0
         valid_hacked = bc.is_valid_chain(bc.chain)
-        trace.append(f"mutate: bc.chain[1].data = 'Hacked data payload' (was {orig!r})")
-        trace.append(f"out:    stored_hash     = {stored_hash}")
-        trace.append(f"out:    recomputed_hash = {recomputed}")
+        trace.append(
+            f"mutate: bc.chain[1].data[0]['amount'] = 999999.0 (was {orig_amount})"
+        )
         trace.append(f"call:   bc.is_valid_chain(bc.chain) -> {valid_hacked}")
-        assert stored_hash != recomputed and valid_hacked is False
+        assert valid_hacked is False
 
-        bc.chain[1].data = orig
+        bc.chain[1].data[0]["amount"] = orig_amount
         valid_restored = bc.is_valid_chain(bc.chain)
-        trace.append(f"restore: bc.chain[1].data = {orig!r} -> is_valid_chain() = {valid_restored}")
+        trace.append(
+            f"restore: amount={orig_amount} -> is_valid_chain() = {valid_restored}"
+        )
         assert valid_restored is True
         trace.append("assert valid_hacked is False and valid_restored is True -> OK")
         ms = (time.perf_counter() - t0) * 1000
-        results.append({"name": f"Test 7: Chain Tamper Detection [{ms:.2f} ms]", "passed": True, "trace": trace})
+        results.append(
+            {
+                "name": f"Test 7: Chain Tamper Detection [{ms:.2f} ms]",
+                "passed": True,
+                "trace": trace,
+            }
+        )
     except Exception as e:
         trace.append(f"FAIL: {type(e).__name__}: {e}")
-        results.append({"name": "Test 7: Chain Tamper Detection", "passed": False, "trace": trace})
+        results.append(
+            {"name": "Test 7: Chain Tamper Detection", "passed": False, "trace": trace}
+        )
 
-    # Test 8: Longest Chain Rule
+    # Test 8: Consensus / Longest Valid PoW Chain
     t0 = time.perf_counter()
     trace = []
     try:
-        old_len = len(bc.chain)
-        bc_longer = Blockchain()
-        for i in range(1, 5):
-            bc_longer.add_block(bc_longer.generate_next_block(f"Peer Block #{i}"))
-        trace.append(f"state: len(local_chain)={old_len}, len(peer_chain)={len(bc_longer.chain)}")
-        replaced = bc.replace_chain(bc_longer.chain)
-        trace.append(f"call:  bc.replace_chain(bc_longer.chain) -> {replaced}")
-        trace.append(f"out:   len(bc.chain)={len(bc.chain)} tip={bc.get_latest_block().hash}")
-        assert replaced is True and len(bc.chain) == 5
-        trace.append("assert replaced is True and len(bc.chain)==5 -> OK")
+        bc_local = Blockchain(difficulty=3)
+        bc_local.add_block(bc_local.mine_block(alice.address))
+
+        bc_longer = Blockchain(difficulty=3)
+        for _ in range(3):
+            bc_longer.add_block(bc_longer.mine_block(bob.address))
+
+        # Also test that a fake-PoW longer chain is rejected
+        bc_fake = Blockchain(difficulty=3)
+        for _ in range(4):
+            bc_fake.add_block(bc_fake.mine_block(bob.address))
+        bc_fake.chain[-1].hash = "abcd" + bc_fake.chain[-1].hash[4:]
+
+        rejected_fake = bc_local.replace_chain(bc_fake.chain)
+        accepted_valid = bc_local.replace_chain(bc_longer.chain)
+        trace.append(
+            f"call: replace_chain(fake_pow_len_5) -> {rejected_fake} (must be False)"
+        )
+        trace.append(
+            f"call: replace_chain(valid_pow_len_4) -> {accepted_valid} (len={len(bc_local.chain)})"
+        )
+        assert rejected_fake is False and accepted_valid is True and len(bc_local.chain) == 4
+        trace.append("assert fake rejected and valid longer PoW chain accepted -> OK")
         ms = (time.perf_counter() - t0) * 1000
-        results.append({"name": f"Test 8: Consensus / Longest Chain Rule [{ms:.2f} ms]", "passed": True, "trace": trace})
+        results.append(
+            {
+                "name": f"Test 8: Consensus / Longest PoW Chain [{ms:.2f} ms]",
+                "passed": True,
+                "trace": trace,
+            }
+        )
     except Exception as e:
         trace.append(f"FAIL: {type(e).__name__}: {e}")
-        results.append({"name": "Test 8: Consensus / Longest Chain Rule", "passed": False, "trace": trace})
+        results.append(
+            {
+                "name": "Test 8: Consensus / Longest PoW Chain",
+                "passed": False,
+                "trace": trace,
+            }
+        )
+
+    # Test 9: Signed Transfer & Account Balances
+    t0 = time.perf_counter()
+    trace = []
+    try:
+        bc3 = Blockchain(difficulty=3)
+        bc3.add_block(bc3.mine_block(alice.address))
+        tx1 = _sign_transfer(alice, bob.address, 15.0, nonce=0)
+        b2 = bc3.mine_block(miner_address=alice.address, transactions=[tx1])
+        ok2 = bc3.add_block(b2)
+        bal_a = bc3.get_balance(alice.address)
+        bal_b = bc3.get_balance(bob.address)
+        nonce_a = bc3.get_nonce(alice.address)
+        nonce_b = bc3.get_nonce(bob.address)
+        trace.append(f"step1: Alice mines block #1 -> balance=50.0")
+        trace.append(
+            f"step2: Alice signs transfer 15.0 -> Bob (nonce=0, tx_id={tx1.tx_id[:12]}...)"
+        )
+        trace.append(
+            f"step3: Alice mines block #2 (+50 reward, -15 sent) -> ok={ok2}"
+        )
+        trace.append(
+            f"out:   Alice balance={bal_a} nonce={nonce_a} | Bob balance={bal_b} nonce={nonce_b}"
+        )
+        assert (
+            ok2
+            and bal_a == 85.0
+            and bal_b == 15.0
+            and nonce_a == 1
+            and nonce_b == 0
+            and bc3.is_valid_chain(bc3.chain)
+        )
+        trace.append("assert Alice==85.0 (nonce=1), Bob==15.0 (nonce=0) -> OK")
+        ms = (time.perf_counter() - t0) * 1000
+        results.append(
+            {
+                "name": f"Test 9: Signed Transfer & Balances [{ms:.2f} ms]",
+                "passed": True,
+                "trace": trace,
+            }
+        )
+    except Exception as e:
+        trace.append(f"FAIL: {type(e).__name__}: {e}")
+        results.append(
+            {
+                "name": "Test 9: Signed Transfer & Balances",
+                "passed": False,
+                "trace": trace,
+            }
+        )
+
+    # Test 10: Forgery / Signature Tamper Rejection
+    t0 = time.perf_counter()
+    trace = []
+    try:
+        tx_legit = _sign_transfer(alice, bob.address, 5.0, nonce=1)
+        tx_tampered = Transaction.from_dict(tx_legit.to_dict())
+        tx_tampered.amount = 500.0
+        ok_tamper, msg_tamper = tx_tampered.validate_basic()
+
+        # Forger uses own keypair to sign a tx claiming sender=alice.address
+        tx_spoof = _sign_transfer(bob, bob.address, 5.0, nonce=1)
+        tx_spoof.sender = alice.address
+        tx_spoof.tx_id = tx_spoof.calculate_id()
+        ok_spoof, msg_spoof = tx_spoof.validate_basic()
+
+        trace.append(f"tamper amount -> validate_basic(): ({ok_tamper}, {msg_tamper!r})")
+        trace.append(f"spoof sender  -> validate_basic(): ({ok_spoof}, {msg_spoof!r})")
+        assert ok_tamper is False and ok_spoof is False
+        trace.append("assert both tampered and spoofed transactions rejected -> OK")
+        ms = (time.perf_counter() - t0) * 1000
+        results.append(
+            {
+                "name": f"Test 10: Signature Tamper & Spoof Rejection [{ms:.2f} ms]",
+                "passed": True,
+                "trace": trace,
+            }
+        )
+    except Exception as e:
+        trace.append(f"FAIL: {type(e).__name__}: {e}")
+        results.append(
+            {
+                "name": "Test 10: Signature Tamper & Spoof Rejection",
+                "passed": False,
+                "trace": trace,
+            }
+        )
+
+    # Test 11: Double-Spending Protection (Replay & Overspend)
+    t0 = time.perf_counter()
+    trace = []
+    try:
+        mempool: List[Transaction] = []
+        # 1) Replay already-confirmed tx1 (nonce=0, while Alice's confirmed nonce is 1)
+        ok_replay, msg_replay = bc3.validate_transaction_for_mempool(tx1, mempool)
+        trace.append(f"replay nonce=0 -> ({ok_replay}, {msg_replay!r})")
+
+        # 2) Valid tx with nonce=1 for 60.0 (Alice has 85.0 -> 25.0 remaining)
+        tx2 = _sign_transfer(alice, bob.address, 60.0, nonce=1)
+        ok_tx2, msg_tx2 = bc3.validate_transaction_for_mempool(tx2, mempool)
+        if ok_tx2:
+            mempool.append(tx2)
+        trace.append(f"valid tx nonce=1 (60.0 of 85.0) -> ({ok_tx2}, {msg_tx2!r})")
+
+        # 3) Competing double-spend with same nonce=1
+        tx2_dup_nonce = _sign_transfer(alice, bob.address, 10.0, nonce=1)
+        ok_dup, msg_dup = bc3.validate_transaction_for_mempool(tx2_dup_nonce, mempool)
+        trace.append(f"same nonce=1 double-spend -> ({ok_dup}, {msg_dup!r})")
+
+        # 4) Sequential nonce=2 trying to spend 40.0 when only 25.0 remains after pending tx2
+        tx3_overspend = _sign_transfer(alice, bob.address, 40.0, nonce=2)
+        ok_over, msg_over = bc3.validate_transaction_for_mempool(tx3_overspend, mempool)
+        trace.append(
+            f"overspend nonce=2 (40.0 > 25.0 pending) -> ({ok_over}, {msg_over!r})"
+        )
+
+        assert (
+            ok_replay is False
+            and ok_tx2 is True
+            and ok_dup is False
+            and ok_over is False
+        )
+        trace.append("assert replay, duplicate nonce, and overspend all blocked -> OK")
+        ms = (time.perf_counter() - t0) * 1000
+        results.append(
+            {
+                "name": f"Test 11: Double-Spending Protection [{ms:.2f} ms]",
+                "passed": True,
+                "trace": trace,
+            }
+        )
+    except Exception as e:
+        trace.append(f"FAIL: {type(e).__name__}: {e}")
+        results.append(
+            {
+                "name": "Test 11: Double-Spending Protection",
+                "passed": False,
+                "trace": trace,
+            }
+        )
+
+    # Test 12: Mempool Confirmation & Invalid Block Rejection
+    t0 = time.perf_counter()
+    trace = []
+    try:
+        b3 = bc3.mine_block(miner_address=bob.address, transactions=mempool)
+        ok3 = bc3.add_block(b3)
+        bal_a_after = bc3.get_balance(alice.address)
+        bal_b_after = bc3.get_balance(bob.address)
+        trace.append(
+            f"mine block #3 by Bob with mempool[tx2] -> ok={ok3}, txs={len(b3.data)}"
+        )
+        trace.append(
+            f"out: Alice={bal_a_after} (85-60=25), Bob={bal_b_after} (15+60+50=125)"
+        )
+
+        # Craft an invalid block directly containing a double-spend without coinbase rules
+        bad_coinbase = Transaction.create_coinbase(bob.address, 50.0, bc3.chain[-1].index + 1)
+        bad_block_data = [bad_coinbase.to_dict(), tx2.to_dict()]
+        bad_block = Block(
+            index=bc3.chain[-1].index + 1,
+            previous_hash=bc3.chain[-1].hash,
+            timestamp=time.time(),
+            data=bad_block_data,
+            hash_value="",
+            nonce=0,
+        )
+        while not bc3.is_valid_pow(bad_block.hash):
+            bad_block.nonce += 1
+            bad_block.hash = Block.calculate_hash(
+                bad_block.index,
+                bad_block.previous_hash,
+                bad_block.timestamp,
+                bad_block.data,
+                bad_block.nonce,
+            )
+        ok_bad_block = bc3.add_block(bad_block)
+        trace.append(
+            f"add PoW block replaying already-mined tx2 -> ok={ok_bad_block} (must be False)"
+        )
+
+        assert (
+            ok3
+            and bal_a_after == 25.0
+            and bal_b_after == 125.0
+            and ok_bad_block is False
+        )
+        trace.append("assert mempool confirmed and double-spend block rejected -> OK")
+        ms = (time.perf_counter() - t0) * 1000
+        results.append(
+            {
+                "name": f"Test 12: Mempool Confirmation & Block Guard [{ms:.2f} ms]",
+                "passed": True,
+                "trace": trace,
+            }
+        )
+    except Exception as e:
+        trace.append(f"FAIL: {type(e).__name__}: {e}")
+        results.append(
+            {
+                "name": "Test 12: Mempool Confirmation & Block Guard",
+                "passed": False,
+                "trace": trace,
+            }
+        )
 
     return results
 
 
 class WalletWebHandler(BaseHTTPRequestHandler):
-    """HTTP request handler serving UI, Node Manager, and local crypto API."""
+    """HTTP request handler serving UI, Node Manager, and local wallet/crypto API."""
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -379,15 +681,20 @@ class WalletWebHandler(BaseHTTPRequestHandler):
             self._send_json({"nodes": list_node_processes()})
             return
 
-        if parsed.path in ("/api/node/status", "/api/node/blocks"):
+        if parsed.path in (
+            "/api/node/status",
+            "/api/node/blocks",
+            "/api/node/mempool",
+            "/api/node/balance",
+        ):
             port = params.get("port", ["3001"])[0]
-            endpoint = "status" if parsed.path.endswith("status") else "blocks"
+            endpoint = parsed.path.split("/")[-1]
             url = f"http://127.0.0.1:{port}/{endpoint}"
-            try:
-                with urllib.request.urlopen(url, timeout=2.0) as resp:
-                    self._send_json(json.loads(resp.read().decode("utf-8")))
-            except Exception as e:
-                self._send_json({"error": str(e)}, status=502)
+            if endpoint == "balance" and "address" in params and params["address"][0]:
+                addr = urllib.parse.quote(params["address"][0])
+                url = f"{url}?address={addr}"
+            status, data = _proxy_node_request(url, method="GET", timeout=2.5)
+            self._send_json(data, status=status)
             return
 
         self.send_error(404)
@@ -402,7 +709,8 @@ class WalletWebHandler(BaseHTTPRequestHandler):
                 p2p_port = int(body.get("p2p_port", 6001))
                 rpc_port = int(body.get("rpc_port", 3001))
                 peer_port = str(body.get("peer_port", "")).strip()
-                info = start_node_process(p2p_port, rpc_port, peer_port)
+                lan_mode = bool(body.get("lan_mode", False))
+                info = start_node_process(p2p_port, rpc_port, peer_port, lan_mode)
                 self._send_json({"status": "started", "node": info})
             except Exception as e:
                 self._send_json({"error": str(e)}, status=400)
@@ -475,20 +783,72 @@ class WalletWebHandler(BaseHTTPRequestHandler):
                 self._send_json({"valid": False})
             return
 
+        if parsed.path == "/api/wallet/send_tx":
+            port = params.get("port", [str(body.get("port", 3001))])[0]
+            filepath = body.get("filepath", "wallet.json")
+            password = body.get("password", "")
+            recipient = str(body.get("recipient", "")).strip()
+            raw_amount = body.get("amount", 0)
+            raw_nonce = body.get("nonce", None)
+
+            try:
+                keystore = SecureWallet.load_file(filepath)
+                identity = SecureWallet.unlock_wallet_data(keystore, password)
+                amount = float(raw_amount)
+
+                if raw_nonce is None or str(raw_nonce).strip() == "":
+                    bal_url = f"http://127.0.0.1:{port}/balance?address={urllib.parse.quote(identity.address)}"
+                    bal_status, bal_data = _proxy_node_request(bal_url, method="GET", timeout=2.5)
+                    if bal_status != 200:
+                        self._send_json(
+                            {"error": f"Nie udało się pobrać nonce z węzła :{port}: {bal_data.get('error', bal_status)}"},
+                            status=502,
+                        )
+                        return
+                    nonce = int(bal_data.get("pending_nonce", 0))
+                else:
+                    nonce = int(raw_nonce)
+
+                tx = _sign_transfer(identity, recipient, amount, nonce)
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=400)
+                return
+
+            node_status, node_data = _proxy_node_request(
+                f"http://127.0.0.1:{port}/transaction",
+                method="POST",
+                payload=tx.to_dict(),
+                timeout=5.0,
+            )
+            response_payload = {
+                "signed_tx": tx.to_dict(),
+                "node_response": node_data,
+            }
+            if node_status >= 400:
+                response_payload["error"] = node_data.get("error", "Transaction rejected")
+            self._send_json(response_payload, status=node_status)
+            return
+
+        if parsed.path == "/api/node/submit_tx":
+            port = params.get("port", ["3001"])[0]
+            status, data = _proxy_node_request(
+                f"http://127.0.0.1:{port}/transaction",
+                method="POST",
+                payload=body,
+                timeout=5.0,
+            )
+            self._send_json(data, status=status)
+            return
+
         if parsed.path == "/api/node/mine":
             port = params.get("port", ["3001"])[0]
-            url = f"http://127.0.0.1:{port}/mine"
-            try:
-                req = urllib.request.Request(
-                    url,
-                    data=json.dumps({"data": body.get("data", "")}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=5.0) as resp:
-                    self._send_json(json.loads(resp.read().decode("utf-8")))
-            except Exception as e:
-                self._send_json({"error": str(e)}, status=502)
+            status, data = _proxy_node_request(
+                f"http://127.0.0.1:{port}/mine",
+                method="POST",
+                payload={"miner_address": body.get("miner_address", "")},
+                timeout=15.0,
+            )
+            self._send_json(data, status=status)
             return
 
         self.send_error(404)

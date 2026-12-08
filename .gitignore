@@ -6,6 +6,7 @@ __pycache__/
 *.pyd
 .DS_Store
 wallet.json
+bob.json
 test_wallet.json
 .vscode/
 .idea/

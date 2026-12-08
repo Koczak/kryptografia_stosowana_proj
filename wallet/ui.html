@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Blockchain / Wallet Console</title>
+    <title>Blockchain / Wallet Console (Etap 3)</title>
     <style>
         :root {
             --bg: #fafafa;
@@ -17,6 +17,8 @@
             --ok-bg: #f0fdf4;
             --err: #b91c1c;
             --err-bg: #fef2f2;
+            --warn: #a16207;
+            --warn-bg: #fefce8;
             --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
@@ -82,6 +84,8 @@
             font-family: var(--mono);
             font-size: 12px;
             font-weight: 600;
+            gap: 8px;
+            flex-wrap: wrap;
         }
         .panel-body { padding: 12px; }
 
@@ -146,7 +150,14 @@
             padding: 3px 8px;
             font-size: 11px;
         }
+        button.warn {
+            color: var(--warn);
+            border-color: #fde68a;
+            background: var(--warn-bg);
+        }
         button.sm { padding: 3px 8px; font-size: 11px; }
+
+        .btn-group { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
         .tag {
             font-family: var(--mono);
@@ -155,7 +166,20 @@
         }
         .tag.ok { color: var(--ok); }
         .tag.err { color: var(--err); }
+        .tag.warn { color: var(--warn); }
         .tag.muted { color: var(--muted); }
+
+        .badge {
+            display: inline-block;
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 700;
+            padding: 1px 5px;
+            border: 1px solid var(--border);
+            background: var(--surface-alt);
+        }
+        .badge.coinbase { color: var(--ok); border-color: #bbf7d0; background: var(--ok-bg); }
+        .badge.transfer { color: var(--text); border-color: var(--border-strong); }
 
         .nodes-grid {
             display: grid;
@@ -210,6 +234,9 @@
         }
         td.mono { font-family: var(--mono); word-break: break-all; }
 
+        .table-compact th { width: auto; }
+        .table-compact td { font-family: var(--mono); font-size: 11px; }
+
         .block-row {
             border: 1px solid var(--border);
             margin-bottom: 8px;
@@ -225,6 +252,21 @@
             font-family: var(--mono);
             font-size: 11px;
             font-weight: 700;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .tx-line {
+            font-family: var(--mono);
+            font-size: 11px;
+            padding: 4px 0;
+            border-bottom: 1px dashed var(--border);
+        }
+        .tx-line:last-child { border-bottom: none; }
+        .pow-prefix {
+            background: var(--ok-bg);
+            color: var(--ok);
+            font-weight: 700;
+            padding: 0 2px;
         }
         pre {
             background: var(--surface-alt);
@@ -233,6 +275,7 @@
             font-family: var(--mono);
             font-size: 11px;
             overflow-x: auto;
+            max-height: 280px;
         }
         .msg {
             margin-top: 8px;
@@ -243,6 +286,12 @@
         }
         .msg.ok { background: var(--ok-bg); border-color: #bbf7d0; color: var(--ok); }
         .msg.err { background: var(--err-bg); border-color: #fecaca; color: var(--err); }
+
+        .hint {
+            font-size: 11px;
+            color: var(--muted);
+            margin-bottom: 8px;
+        }
 
         .test-row {
             display: flex;
@@ -260,11 +309,11 @@
 <body>
 
 <header>
-    <div class="brand">KRYPTOWALUTA // P2P &amp; WALLET</div>
+    <div class="brand">KRYPTOWALUTA // P2P, PoW &amp; TRANSAKCJE</div>
     <nav>
         <button class="tab-btn active" onclick="switchTab('network', this)">[1] P2P &amp; Blockchain</button>
-        <button class="tab-btn" onclick="switchTab('wallet', this)">[2] Portfel &amp; Ed25519</button>
-        <button class="tab-btn" onclick="switchTab('tests', this)">[3] Testy (1-8)</button>
+        <button class="tab-btn" onclick="switchTab('wallet', this)">[2] Portfel &amp; Przelewy</button>
+        <button class="tab-btn" onclick="switchTab('tests', this)">[3] Testy (1-12)</button>
     </nav>
 </header>
 
@@ -286,9 +335,12 @@
                     <input type="number" id="new-rpc-port" value="3001">
                 </div>
                 <div class="field">
-                    <label>Bootstrap Peer (P2P Port)</label>
-                    <input type="text" id="new-peer-port" placeholder="opcjonalnie, np. 6001">
+                    <label>Bootstrap Peer (Port lub IP:Port)</label>
+                    <input type="text" id="new-peer-port" placeholder="np. 6001 lub 192.168.1.10:6001">
                 </div>
+                <label style="display:flex;align-items:center;gap:5px;padding-bottom:6px;text-transform:none;cursor:pointer;">
+                    <input type="checkbox" id="new-lan-mode" style="width:auto;"> LAN IP
+                </label>
                 <button class="primary" onclick="startNode()">+ Start Node</button>
             </div>
             <div id="node-spawn-msg"></div>
@@ -309,18 +361,46 @@
 
         <div class="panel">
             <div class="panel-head">
-                <span>SINGLE MINER (:<span id="mine-port-label">3001</span>)</span>
+                <span>PROOF-OF-WORK MINER (:<span id="mine-port-label">3001</span>)</span>
                 <span class="tag muted">POST /mine</span>
             </div>
             <div class="panel-body">
-                <div class="field">
-                    <label>Block Payload (Data)</label>
-                    <input type="text" id="mine-data" value="Block payload data">
+                <div class="hint">
+                    Każdy wykopany blok tworzy na pozycji 0 transakcję <strong>coinbase</strong> (+50 monet dla górnika), pakuje oczekujące przelewy z mempoola i szuka <code>nonce</code> spełniającego PoW (<code>0000...</code>).
                 </div>
-                <div style="margin-top: 10px;">
-                    <button class="primary" onclick="mineBlock()">Mine Block</button>
+                <div class="row-form">
+                    <div class="field">
+                        <label>Miner Address (Nagroda Coinbase)</label>
+                        <input type="text" id="mine-address" placeholder="adres portfela lub domyślny miner">
+                    </div>
+                    <button class="sm" onclick="fillMinerFromActiveWallet()">Use Active Wallet</button>
+                </div>
+                <div style="margin-top: 10px;" class="btn-group">
+                    <button class="primary" onclick="mineBlock()">Mine Block (PoW)</button>
                 </div>
                 <div id="mine-result"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <div class="panel">
+            <div class="panel-head">
+                <span>ACCOUNT BALANCES (:<span id="balances-port-label">3001</span>)</span>
+                <span class="tag muted">GET /balance</span>
+            </div>
+            <div class="panel-body" id="accounts-list">
+                <span class="tag muted">Brak danych.</span>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <span>MEMPOOL — OCZEKUJĄCE TRANSAKCJE</span>
+                <span id="mempool-count-badge" class="tag muted">0 pending</span>
+            </div>
+            <div class="panel-body" id="mempool-list">
+                <span class="tag muted">Brak danych.</span>
             </div>
         </div>
     </div>
@@ -334,13 +414,16 @@
     </div>
 </section>
 
-<!-- TAB 2: PORTFEL & PODPISY -->
+<!-- TAB 2: PORTFEL & PRZELEWY -->
 <section id="tab-wallet" class="section">
     <div class="grid-2">
         <div class="panel">
             <div class="panel-head">
                 <span>KEYSTORE (AES-256-GCM + PBKDF2)</span>
-                <span class="tag muted">100k iter</span>
+                <div class="btn-group">
+                    <button class="sm" onclick="loadWalletPreset('wallet.json', 'Alice')">Alice (wallet.json)</button>
+                    <button class="sm" onclick="loadWalletPreset('bob.json', 'Bob')">Bob (bob.json)</button>
+                </div>
             </div>
             <div class="panel-body">
                 <div class="field">
@@ -351,13 +434,16 @@
                     <label>Password</label>
                     <input type="password" id="wallet-password" value="Password123!">
                 </div>
-                <div style="margin-top: 10px;">
+                <div style="margin-top: 10px;" class="btn-group">
                     <button class="primary" onclick="unlockWallet()">Create / Unlock</button>
+                    <button class="sm" onclick="refreshActiveWalletBalance()">Refresh Balance</button>
                 </div>
                 <div id="wallet-unlock-msg"></div>
                 <table id="wallet-info" style="display: none; margin-top: 10px;">
                     <tr><th>Address (Base58)</th><td class="mono" id="w-address"></td></tr>
                     <tr><th>Public Key (Hex)</th><td class="mono" id="w-pubkey"></td></tr>
+                    <tr><th>Confirmed Balance</th><td class="mono" id="w-balance">-</td></tr>
+                    <tr><th>Next Nonce (Conf / Pend)</th><td class="mono" id="w-nonce">-</td></tr>
                 </table>
             </div>
         </div>
@@ -375,7 +461,46 @@
 
     <div class="panel">
         <div class="panel-head">
-            <span>DIGITAL SIGNATURE (Ed25519)</span>
+            <span>SEND TRANSACTION — PRZELEW &amp; OCHRONA DOUBLE-SPENDING (Node :<span id="tx-port-label">3001</span>)</span>
+            <span class="tag muted">POST /transaction</span>
+        </div>
+        <div class="panel-body">
+            <div class="hint">
+                Przepływ: <strong>1)</strong> Portfel tworzy i podpisuje transakcję (Ed25519) &rarr; <strong>2)</strong> Węzeł sprawdza podpis, saldo i <code>nonce</code> (ochrona przed <em>double-spending</em>) &rarr; <strong>3)</strong> Transakcja trafia do Mempoola i czeka na wykopanie bloku w zakładce [1].
+            </div>
+            <div class="row-form">
+                <div class="field" style="flex: 2; min-width: 240px;">
+                    <label>Recipient Address (Base58)</label>
+                    <input type="text" id="tx-recipient" placeholder="wklej adres odbiorcy lub wybierz znany portfel poniżej">
+                </div>
+                <div class="field" style="max-width: 120px;">
+                    <label>Amount</label>
+                    <input type="number" step="any" id="tx-amount" value="15">
+                </div>
+                <div class="field" style="max-width: 120px;">
+                    <label>Nonce (Account)</label>
+                    <input type="number" id="tx-nonce" placeholder="auto">
+                </div>
+                <button class="sm" onclick="fillAutoNonce()">Auto Nonce</button>
+                <button class="primary" onclick="sendTransaction()">Sign &amp; Send TX</button>
+            </div>
+            <div id="known-wallets-chips" class="btn-group" style="margin-top: 8px;"></div>
+            <div id="tx-playground-controls" class="btn-group" style="margin-top: 8px; display: none;">
+                <span class="tag muted">Symulacja ataków (na ostatniej TX):</span>
+                <button class="sm warn" onclick="replayLastTx()">Replay Last TX (Double-Spend)</button>
+                <button class="sm danger" onclick="tamperLastTx()">Tamper Amount (+100) &amp; Send</button>
+            </div>
+            <div id="tx-send-result"></div>
+            <div style="margin-top: 10px;">
+                <label>Last Signed Transaction (JSON)</label>
+                <pre id="last-tx-json" style="margin-top: 4px;">Brak wysłanej transakcji.</pre>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <span>RAW DIGITAL SIGNATURE DEMO (Ed25519)</span>
             <span class="tag muted">sign / verify</span>
         </div>
         <div class="panel-body">
@@ -386,7 +511,7 @@
                         <input type="text" id="sign-msg" value="Przelej 10 monet do Boba">
                     </div>
                     <div style="margin-top: 10px;">
-                        <button class="primary" onclick="signMessage()">Sign Message</button>
+                        <button onclick="signMessage()">Sign Message</button>
                     </div>
                     <div class="field" style="margin-top: 10px;">
                         <label>Signature (64B Hex)</label>
@@ -414,12 +539,12 @@
 <section id="tab-tests" class="section">
     <div class="panel">
         <div class="panel-head">
-            <span>SYSTEM SELF-TESTS (MILESTONE 1 &amp; 2)</span>
+            <span>SYSTEM SELF-TESTS (MILESTONE 1, 2 &amp; 3)</span>
             <button class="primary sm" onclick="runTests()">Run All Tests</button>
         </div>
         <div class="panel-body" id="tests-list" style="padding: 0;">
             <div style="padding: 12px; color: var(--muted); font-family: var(--mono); font-size: 12px;">
-                Kliknij "Run All Tests", aby zweryfikować moduły kryptografii i blockchaina.
+                Kliknij "Run All Tests", aby zweryfikować kryptografię, PoW, coinbase, transakcje oraz ochronę przed double-spending.
             </div>
         </div>
     </div>
@@ -427,27 +552,56 @@
 
 <script>
     let currentPort = 3001;
+    let activeWalletAddress = "";
+    let activeWalletLabel = "";
+    let knownWallets = {}; // address -> label (e.g. "Alice", "Bob")
+    let lastSignedTx = null;
+    let powDifficulty = 4;
+
+    function escHtml(val) {
+        return String(val)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function shortAddr(addr) {
+        if (!addr) return '';
+        const label = knownWallets[addr];
+        const short = addr.length > 16 ? addr.slice(0, 8) + '...' + addr.slice(-6) : addr;
+        return label ? `${label} (${short})` : short;
+    }
 
     function switchTab(tabId, btn) {
         document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
         document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
         document.getElementById('tab-' + tabId).classList.add('active');
         btn.classList.add('active');
+        if (tabId === 'wallet') {
+            refreshActiveWalletBalance();
+        } else if (tabId === 'network') {
+            refreshNode();
+        }
     }
 
     function selectPort(port) {
         currentPort = port;
         document.getElementById('active-port-label').textContent = port;
         document.getElementById('mine-port-label').textContent = port;
+        document.getElementById('balances-port-label').textContent = port;
         document.getElementById('chain-port-label').textContent = port;
+        document.getElementById('tx-port-label').textContent = port;
         refreshManagedNodes();
         refreshNode();
+        refreshActiveWalletBalance();
     }
 
     async function startNode(customP2p, customRpc, customPeer) {
         const p2p_port = customP2p || parseInt(document.getElementById('new-p2p-port').value);
         const rpc_port = customRpc || parseInt(document.getElementById('new-rpc-port').value);
         const peer_port = customPeer !== undefined ? customPeer : document.getElementById('new-peer-port').value.trim();
+        const lan_mode = customP2p ? false : document.getElementById('new-lan-mode').checked;
         const msgBox = document.getElementById('node-spawn-msg');
         msgBox.innerHTML = '';
 
@@ -455,7 +609,7 @@
             const res = await fetch('/api/nodes/start', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ p2p_port, rpc_port, peer_port })
+                body: JSON.stringify({ p2p_port, rpc_port, peer_port, lan_mode })
             });
             const data = await res.json();
             if (data.error) throw new Error(data.error);
@@ -470,7 +624,7 @@
             selectPort(rpc_port);
             setTimeout(() => { refreshManagedNodes(); refreshNode(); }, 400);
         } catch (e) {
-            msgBox.innerHTML = `<div class="msg err">${e.message}</div>`;
+            msgBox.innerHTML = `<div class="msg err">${escHtml(e.message)}</div>`;
         }
     }
 
@@ -510,14 +664,14 @@
             container.innerHTML = nodes.map(n => `
                 <div class="node-item ${n.rpc_port === currentPort ? 'selected' : ''}">
                     <div class="node-top">
-                        <span><strong>P2P:${n.p2p_port}</strong> / RPC:${n.rpc_port}${n.peer_port ? ' -> :' + n.peer_port : ''}</span>
+                        <span><strong>P2P:${n.p2p_port}</strong> / RPC:${n.rpc_port}${n.peer_port ? ' -> :' + escHtml(n.peer_port) : ''}</span>
                         <span class="tag ${n.running ? 'ok' : 'err'}">${n.running ? '[RUNNING]' : '[STOPPED]'}</span>
                     </div>
                     <div class="node-actions">
                         <button class="sm" onclick="selectPort(${n.rpc_port})">${n.rpc_port === currentPort ? 'Selected' : 'Select'}</button>
                         ${n.running ? `<button class="danger" onclick="stopNode(${n.rpc_port})">Kill</button>` : ''}
                     </div>
-                    <div class="logs">${(n.logs || []).join('\n') || '...'}</div>
+                    <div class="logs">${escHtml((n.logs || []).join('\n') || '...')}</div>
                 </div>
             `).join('');
 
@@ -531,27 +685,123 @@
         try {
             const res = await fetch(`/api/node/status?port=${currentPort}`);
             const data = await res.json();
-            if (data.error) throw new Error(data.error);
+            if (!res.ok || data.error) throw new Error(data.error || 'Offline');
 
+            powDifficulty = data.difficulty || 4;
             badge.textContent = "[ONLINE]";
             badge.className = "tag ok";
             statusBox.innerHTML = `
                 <table>
-                    <tr><th>node_id</th><td class="mono">${data.node_id}</td></tr>
-                    <tr><th>p2p_url</th><td class="mono">${data.p2p_url}</td></tr>
-                    <tr><th>connected_peers</th><td class="mono">${data.connected_peers_count} (${(data.connected_peers || []).join(', ') || 'none'})</td></tr>
-                    <tr><th>known_peers</th><td class="mono">${(data.all_known_peers || []).join(', ')}</td></tr>
+                    <tr><th>node_id</th><td class="mono">${escHtml(data.node_id)}</td></tr>
+                    <tr><th>p2p_url</th><td class="mono">${escHtml(data.p2p_url)}</td></tr>
+                    <tr><th>connected_peers</th><td class="mono">${data.connected_peers_count} (${escHtml((data.connected_peers || []).join(', ') || 'none')})</td></tr>
                     <tr><th>chain_height</th><td class="mono">${data.blockchain_height}</td></tr>
+                    <tr><th>pow_difficulty</th><td class="mono">${powDifficulty} zera (${'0'.repeat(powDifficulty)}...) | reward: ${data.mining_reward}</td></tr>
+                    <tr><th>mempool_count</th><td class="mono">${data.mempool_count || 0} pending tx</td></tr>
                 </table>
             `;
             loadBlocks();
+            loadAccounts();
+            loadMempool();
         } catch (err) {
             badge.textContent = "[OFFLINE]";
             badge.className = "tag err";
             statusBox.innerHTML = `<span class="tag muted">Węzeł :${currentPort} nie odpowiada.</span>`;
             document.getElementById('blockchain-list').innerHTML = '<span class="tag muted">Brak danych.</span>';
+            document.getElementById('accounts-list').innerHTML = '<span class="tag muted">Brak danych.</span>';
+            document.getElementById('mempool-list').innerHTML = '<span class="tag muted">Brak danych.</span>';
             document.getElementById('chain-length-badge').textContent = '0 blocks';
+            document.getElementById('mempool-count-badge').textContent = '0 pending';
         }
+    }
+
+    async function loadAccounts() {
+        const box = document.getElementById('accounts-list');
+        try {
+            const res = await fetch(`/api/node/balance?port=${currentPort}`);
+            const data = await res.json();
+            const accounts = data.accounts || {};
+            const addrs = Object.keys(accounts);
+            if (addrs.length === 0) {
+                box.innerHTML = '<span class="tag muted">Brak kont z saldem. Wykop pierwszy blok, aby stworzyć monety (coinbase).</span>';
+                return;
+            }
+            const rows = addrs.map(addr => {
+                const a = accounts[addr];
+                const pendDiff = a.pending_balance !== a.balance ? ` <span class="tag warn">(pend: ${a.pending_balance})</span>` : '';
+                return `
+                    <tr>
+                        <td title="${escHtml(addr)}">${escHtml(shortAddr(addr))}</td>
+                        <td><strong>${a.balance}</strong>${pendDiff}</td>
+                        <td>${a.nonce}${a.pending_nonce !== a.nonce ? ` -> ${a.pending_nonce}` : ''}</td>
+                    </tr>
+                `;
+            }).join('');
+            box.innerHTML = `
+                <table class="table-compact">
+                    <tr><th>Address</th><th>Balance</th><th>Next Nonce</th></tr>
+                    ${rows}
+                </table>
+            `;
+        } catch (e) {}
+    }
+
+    async function loadMempool() {
+        const box = document.getElementById('mempool-list');
+        const badge = document.getElementById('mempool-count-badge');
+        try {
+            const res = await fetch(`/api/node/mempool?port=${currentPort}`);
+            const data = await res.json();
+            const txs = data.transactions || [];
+            badge.textContent = `${txs.length} pending`;
+            if (txs.length === 0) {
+                box.innerHTML = '<span class="tag muted">Mempool pusty (brak oczekujących przelewów).</span>';
+                return;
+            }
+            box.innerHTML = txs.map(tx => `
+                <div class="tx-line">
+                    <span class="badge transfer">PENDING</span>
+                    <strong>${escHtml(shortAddr(tx.sender))}</strong> &rarr; <strong>${escHtml(shortAddr(tx.recipient))}</strong> :
+                    <strong>${tx.amount}</strong>
+                    <span class="tag muted">(nonce=${tx.nonce}, id=${escHtml((tx.tx_id || '').slice(0, 10))}...)</span>
+                </div>
+            `).join('');
+        } catch (e) {}
+    }
+
+    function renderBlockDataHtml(data) {
+        if (!Array.isArray(data)) {
+            return `<span class="mono">${escHtml(data)}</span>`;
+        }
+        return data.map(tx => {
+            if (tx.tx_type === 'coinbase') {
+                return `
+                    <div class="tx-line">
+                        <span class="badge coinbase">COINBASE</span>
+                        SYSTEM &rarr; <strong>${escHtml(shortAddr(tx.recipient))}</strong> :
+                        <strong style="color: var(--ok);">+${tx.amount}</strong>
+                        <span class="tag muted">(block #${tx.nonce}, id=${escHtml((tx.tx_id || '').slice(0, 8))}...)</span>
+                    </div>
+                `;
+            }
+            return `
+                <div class="tx-line">
+                    <span class="badge transfer">TRANSFER</span>
+                    <strong>${escHtml(shortAddr(tx.sender))}</strong> &rarr; <strong>${escHtml(shortAddr(tx.recipient))}</strong> :
+                    <strong>${tx.amount}</strong>
+                    <span class="tag muted">(nonce=${tx.nonce}, sig=${escHtml((tx.signature || '').slice(0, 10))}...)</span>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function formatPowHash(hash) {
+        if (!hash) return '';
+        const prefixLen = hash.match(/^0+/)?.[0]?.length || 0;
+        if (prefixLen > 0) {
+            return `<span class="pow-prefix">${escHtml(hash.slice(0, prefixLen))}</span>${escHtml(hash.slice(prefixLen))}`;
+        }
+        return escHtml(hash);
     }
 
     async function loadBlocks() {
@@ -563,44 +813,77 @@
             const chain = data.chain || [];
             badge.textContent = `${chain.length} blocks`;
 
-            list.innerHTML = chain.slice().reverse().map(b => `
-                <div class="block-row">
-                    <div class="block-head">
-                        <span>BLOCK #${b.index}${b.index === 0 ? ' [GENESIS]' : ''}</span>
-                        <span>${new Date(b.timestamp * 1000).toLocaleTimeString()} | nonce=${b.nonce}</span>
+            list.innerHTML = chain.slice().reverse().map(b => {
+                const txCount = Array.isArray(b.data) ? ` | txs=${b.data.length}` : '';
+                return `
+                    <div class="block-row">
+                        <div class="block-head">
+                            <span>BLOCK #${b.index}${b.index === 0 ? ' [GENESIS]' : ''}</span>
+                            <span>${new Date(b.timestamp * 1000).toLocaleTimeString()} | PoW nonce=${b.nonce}${txCount}</span>
+                        </div>
+                        <table>
+                            <tr><th>transactions</th><td>${renderBlockDataHtml(b.data)}</td></tr>
+                            <tr><th>previous_hash</th><td class="mono" style="color: var(--muted);">${escHtml(b.previous_hash)}</td></tr>
+                            <tr><th>hash (SHA-256)</th><td class="mono" style="font-weight: 600;">${formatPowHash(b.hash)}</td></tr>
+                        </table>
                     </div>
-                    <table>
-                        <tr><th>data</th><td class="mono">${b.data}</td></tr>
-                        <tr><th>previous_hash</th><td class="mono" style="color: var(--muted);">${b.previous_hash}</td></tr>
-                        <tr><th>hash (SHA-256)</th><td class="mono" style="font-weight: 600;">${b.hash}</td></tr>
-                    </table>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         } catch (e) {}
     }
 
+    function fillMinerFromActiveWallet() {
+        if (!activeWalletAddress) {
+            alert('Najpierw odblokuj portfel w zakładce [2] Portfel & Przelewy.');
+            return;
+        }
+        document.getElementById('mine-address').value = activeWalletAddress;
+    }
+
     async function mineBlock() {
-        const payload = document.getElementById('mine-data').value;
+        const miner_address = document.getElementById('mine-address').value.trim();
         const msgBox = document.getElementById('mine-result');
-        msgBox.innerHTML = '';
+        msgBox.innerHTML = '<div class="msg">Kopanie bloku (szukanie nonce PoW)...</div>';
         try {
             const res = await fetch(`/api/node/mine?port=${currentPort}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ data: payload })
+                body: JSON.stringify({ miner_address })
             });
             const data = await res.json();
-            if (data.error) throw new Error(data.error);
-            msgBox.innerHTML = `<div class="msg ok">MINED #${data.block.index} (${data.block.hash.slice(0, 16)}...)</div>`;
+            if (!res.ok || data.error) throw new Error(data.error || 'Mine failed');
+            const b = data.block;
+            const txCount = Array.isArray(b.data) ? b.data.length : 0;
+            const transfers = Math.max(0, txCount - 1);
+            msgBox.innerHTML = `<div class="msg ok">MINED BLOCK #${b.index} | PoW nonce=${b.nonce} | hash=${escHtml(b.hash.slice(0, 18))}... | coinbase + ${transfers} tx</div>`;
             refreshManagedNodes();
             refreshNode();
+            refreshActiveWalletBalance();
         } catch (e) {
-            msgBox.innerHTML = `<div class="msg err">ERR: ${e.message}</div>`;
+            msgBox.innerHTML = `<div class="msg err">ERR: ${escHtml(e.message)}</div>`;
         }
     }
 
-    async function unlockWallet() {
-        const filepath = document.getElementById('wallet-file').value;
+    function loadWalletPreset(filepath, label) {
+        document.getElementById('wallet-file').value = filepath;
+        activeWalletLabel = label;
+        unlockWallet(label);
+    }
+
+    function renderKnownWalletChips() {
+        const box = document.getElementById('known-wallets-chips');
+        const entries = Object.entries(knownWallets);
+        if (entries.length === 0) {
+            box.innerHTML = '<span class="tag muted">Wskazówka: kliknij "Alice (wallet.json)" i "Bob (bob.json)" wyżej, aby mieć oba adresy pod ręką.</span>';
+            return;
+        }
+        box.innerHTML = '<span class="tag muted">Ustaw odbiorcę:</span> ' + entries.map(([addr, label]) =>
+            `<button class="sm" onclick="document.getElementById('tx-recipient').value='${escHtml(addr)}'">&rarr; ${escHtml(label)} (${escHtml(addr.slice(0, 8))}...)</button>`
+        ).join('');
+    }
+
+    async function unlockWallet(presetLabel) {
+        const filepath = document.getElementById('wallet-file').value.trim();
         const password = document.getElementById('wallet-password').value;
         const msgBox = document.getElementById('wallet-unlock-msg');
         try {
@@ -610,16 +893,142 @@
                 body: JSON.stringify({ filepath, password })
             });
             const data = await res.json();
-            if (data.error) throw new Error(data.error);
+            if (!res.ok || data.error) throw new Error(data.error || 'Unlock failed');
 
-            msgBox.innerHTML = `<div class="msg ok">${data.created ? 'CREATED NEW WALLET' : 'UNLOCKED (GCM AUTH TAG OK)'}</div>`;
+            activeWalletAddress = data.address;
+            const label = presetLabel || (filepath.includes('bob') ? 'Bob' : filepath.includes('wallet') ? 'Alice' : filepath);
+            activeWalletLabel = label;
+            knownWallets[data.address] = label;
+
+            if (!document.getElementById('mine-address').value.trim()) {
+                document.getElementById('mine-address').value = data.address;
+            }
+
+            msgBox.innerHTML = `<div class="msg ok">${data.created ? 'CREATED NEW WALLET' : 'UNLOCKED (GCM AUTH TAG OK)'}: ${escHtml(label)}</div>`;
             document.getElementById('wallet-info').style.display = 'table';
             document.getElementById('w-address').textContent = data.address;
             document.getElementById('w-pubkey').textContent = data.public_key;
             document.getElementById('keystore-json').textContent = JSON.stringify(data.keystore, null, 2);
+
+            renderKnownWalletChips();
+            await refreshActiveWalletBalance();
+            refreshNode();
         } catch (e) {
-            msgBox.innerHTML = `<div class="msg err">${e.message}</div>`;
+            msgBox.innerHTML = `<div class="msg err">${escHtml(e.message)}</div>`;
             document.getElementById('wallet-info').style.display = 'none';
+        }
+    }
+
+    async function refreshActiveWalletBalance() {
+        if (!activeWalletAddress) return;
+        try {
+            const res = await fetch(`/api/node/balance?port=${currentPort}&address=${encodeURIComponent(activeWalletAddress)}`);
+            const data = await res.json();
+            if (!res.ok || data.error) throw new Error(data.error || 'Offline');
+            const pendSuffix = data.pending_balance !== data.balance ? ` (pending: ${data.pending_balance})` : '';
+            document.getElementById('w-balance').textContent = `${data.balance}${pendSuffix}`;
+            document.getElementById('w-nonce').textContent = `${data.nonce} / ${data.pending_nonce}`;
+            if (document.getElementById('tx-nonce').value === '') {
+                document.getElementById('tx-nonce').value = data.pending_nonce;
+            }
+        } catch (e) {
+            document.getElementById('w-balance').textContent = `węzeł :${currentPort} offline`;
+            document.getElementById('w-nonce').textContent = '-';
+        }
+    }
+
+    async function fillAutoNonce() {
+        if (!activeWalletAddress) {
+            alert('Najpierw odblokuj portfel.');
+            return;
+        }
+        try {
+            const res = await fetch(`/api/node/balance?port=${currentPort}&address=${encodeURIComponent(activeWalletAddress)}`);
+            const data = await res.json();
+            if (!res.ok || data.error) throw new Error(data.error || 'Offline');
+            document.getElementById('tx-nonce').value = data.pending_nonce;
+        } catch (e) {
+            alert(`Nie udało się pobrać nonce z węzła :${currentPort}: ${e.message}`);
+        }
+    }
+
+    async function sendTransaction() {
+        const filepath = document.getElementById('wallet-file').value.trim();
+        const password = document.getElementById('wallet-password').value;
+        const recipient = document.getElementById('tx-recipient').value.trim();
+        const amount = document.getElementById('tx-amount').value;
+        const nonce = document.getElementById('tx-nonce').value.trim();
+        const resBox = document.getElementById('tx-send-result');
+        resBox.innerHTML = '';
+
+        if (!recipient) {
+            resBox.innerHTML = '<div class="msg err">Podaj adres odbiorcy (np. kliknij przycisk Bob powyżej).</div>';
+            return;
+        }
+
+        try {
+            const res = await fetch(`/api/wallet/send_tx?port=${currentPort}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    filepath,
+                    password,
+                    recipient,
+                    amount: parseFloat(amount),
+                    nonce: nonce === '' ? null : parseInt(nonce)
+                })
+            });
+            const data = await res.json();
+            if (data.signed_tx) {
+                lastSignedTx = data.signed_tx;
+                document.getElementById('last-tx-json').textContent = JSON.stringify(data.signed_tx, null, 2);
+                document.getElementById('tx-playground-controls').style.display = 'flex';
+            }
+            if (!res.ok || data.error) {
+                resBox.innerHTML = `<div class="msg err">ODRZUCONO PRZEZ WĘZEŁ: ${escHtml(data.error || 'Błąd')}</div>`;
+                return;
+            }
+            resBox.innerHTML = `<div class="msg ok">ZAAKCEPTOWANO DO MEMPOOLA (tx_id=${escHtml(data.signed_tx.tx_id.slice(0, 14))}..., nonce=${data.signed_tx.nonce}). Przejdź do [1] i kliknij "Mine Block (PoW)", aby zatwierdzić!</div>`;
+            document.getElementById('tx-nonce').value = data.signed_tx.nonce + 1;
+            refreshActiveWalletBalance();
+            refreshNode();
+        } catch (e) {
+            resBox.innerHTML = `<div class="msg err">${escHtml(e.message)}</div>`;
+        }
+    }
+
+    async function replayLastTx() {
+        if (!lastSignedTx) return;
+        const resBox = document.getElementById('tx-send-result');
+        const res = await fetch(`/api/node/submit_tx?port=${currentPort}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(lastSignedTx)
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            resBox.innerHTML = `<div class="msg ok">OCHRONA ZADZIAŁAŁA (Replay zablokowany): ${escHtml(data.error)}</div>`;
+        } else {
+            resBox.innerHTML = `<div class="msg err">Nieoczekiwanie przyjęto replay!</div>`;
+        }
+    }
+
+    async function tamperLastTx() {
+        if (!lastSignedTx) return;
+        const resBox = document.getElementById('tx-send-result');
+        const fakeTx = Object.assign({}, lastSignedTx, {
+            amount: Number(lastSignedTx.amount) + 100
+        });
+        const res = await fetch(`/api/node/submit_tx?port=${currentPort}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(fakeTx)
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            resBox.innerHTML = `<div class="msg ok">OCHRONA ZADZIAŁAŁA (Fałszerstwo wykryte): ${escHtml(data.error)}</div>`;
+        } else {
+            resBox.innerHTML = `<div class="msg err">Nieoczekiwanie przyjęto sfałszowaną TX!</div>`;
         }
     }
 
@@ -668,17 +1077,17 @@
 
     async function runTests() {
         const list = document.getElementById('tests-list');
-        list.innerHTML = '<div style="padding: 12px; font-family: var(--mono); font-size: 12px;">Running...</div>';
+        list.innerHTML = '<div style="padding: 12px; font-family: var(--mono); font-size: 12px;">Running Tests 1-12 (including PoW)...</div>';
         const res = await fetch('/api/tests');
         const data = await res.json();
         list.innerHTML = data.tests.map(t => {
             const traceHtml = (t.trace || [])
-                .map(line => `<div>${String(line).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`)
+                .map(line => `<div>${escHtml(line)}</div>`)
                 .join('');
             return `
                 <div class="test-row" style="display: block;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <div class="test-title">${t.name}</div>
+                        <div class="test-title">${escHtml(t.name)}</div>
                         <span class="tag ${t.passed ? 'ok' : 'err'}">${t.passed ? '[PASS]' : '[FAIL]'}</span>
                     </div>
                     <pre style="margin: 0; padding: 8px 10px; font-size: 11px; line-height: 1.5;">${traceHtml}</pre>
@@ -687,6 +1096,7 @@
         }).join('');
     }
 
+    renderKnownWalletChips();
     refreshManagedNodes();
     refreshNode();
     setInterval(() => {
